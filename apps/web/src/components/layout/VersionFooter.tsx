@@ -136,27 +136,16 @@ export function VersionLabel({ className }: VersionLabelProps): JSX.Element {
         {formatVersionLabel(state.data.version)}
       </span>
       {state.data.updateAvailable && state.data.latestVersion ? (
-        <span className="inline-flex items-center gap-1">
-          {/* 更新提示全区可点：移动端无文字链接，点击琥珀文案直达发布说明 */}
-          <SafeExternalLink
-            href={state.data.releaseUrl}
-            className="font-medium text-amber-700 underline-offset-2 hover:underline dark:text-amber-300"
-          >
-            <span role="status" title={messages.version.viewRelease}>
-              {messages.version.updateAvailable}
-              <span className="mx-0.5 opacity-60">·</span>
-              {formatVersionLabel(state.data.latestVersion)}
-            </span>
-          </SafeExternalLink>
-          {state.data.releaseUrl ? (
-            <SafeExternalLink
-              href={state.data.releaseUrl}
-              className="hidden text-foreground/70 underline-offset-2 hover:text-foreground hover:underline sm:inline"
-            >
-              {messages.version.viewRelease}
-            </SafeExternalLink>
-          ) : null}
-        </span>
+        <SafeExternalLink
+          href={state.data.releaseUrl}
+          className="font-medium text-amber-700 underline-offset-2 hover:underline dark:text-amber-300"
+        >
+          <span role="status" title={messages.version.viewRelease}>
+            {messages.version.updateAvailable}
+            <span className="mx-0.5 opacity-60">·</span>
+            {formatVersionLabel(state.data.latestVersion)}
+          </span>
+        </SafeExternalLink>
       ) : null}
     </span>
   );
