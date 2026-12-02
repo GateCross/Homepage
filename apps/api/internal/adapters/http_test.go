@@ -313,8 +313,12 @@ func TestAdapterTransportTLSConfig(t *testing.T) {
 
 func TestDoFollowsRedirectAndDropsCredentials(t *testing.T) {
 	var crossOriginCookie string
+	var crossOriginEmbyToken string
+	var crossOriginAPIKey string
 	target := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		crossOriginCookie = r.Header.Get("Cookie")
+		crossOriginEmbyToken = r.Header.Get("X-Emby-Token")
+		crossOriginAPIKey = r.Header.Get("X-API-Key")
 		_, _ = w.Write([]byte(`{"moved":true}`))
 	})
 	// 用不同主机名制造跨源跳转
@@ -324,7 +328,11 @@ func TestDoFollowsRedirectAndDropsCredentials(t *testing.T) {
 	})
 
 	response, err := Do(context.Background(), redirector.URL, RequestOptions{
-		Headers: map[string]string{"Cookie": "SID=must-not-leak"},
+		Headers: map[string]string{
+			"Cookie":       "SID=must-not-leak",
+			"X-Emby-Token": "emby-secret",
+			"X-API-Key":    "immich-secret",
+		},
 	})
 	if err != nil {
 		t.Fatalf("应跟随跳转：%v", err)
@@ -334,6 +342,12 @@ func TestDoFollowsRedirectAndDropsCredentials(t *testing.T) {
 	}
 	if crossOriginCookie != "" {
 		t.Fatalf("跨源跳转必须剥掉 Cookie，实得 %q", crossOriginCookie)
+	}
+	if crossOriginEmbyToken != "" {
+		t.Fatalf("跨源跳转必须剥掉 X-Emby-Token，实得 %q", crossOriginEmbyToken)
+	}
+	if crossOriginAPIKey != "" {
+		t.Fatalf("跨源跳转必须剥掉 X-API-Key，实得 %q", crossOriginAPIKey)
 	}
 }
 

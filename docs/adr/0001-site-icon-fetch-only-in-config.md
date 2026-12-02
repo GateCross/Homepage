@@ -41,7 +41,7 @@
 - 「获取」= **Icon Resolve**（列候选 + 内嵌预览）→ 用户必选（含单候选）→ **Icon Import**（从短时会话缓存落盘 `/images/...`，只改表单）
 - 取图源为条目完整 `href`；无 `href` 不可获取
 - 回退链：apple-touch-icon → rel=icon → `/apple-touch-icon.png` → `/favicon.ico`
-- 服务端执行；放行内网；取图路径忽略 TLS 证书错误；仅同 host 重定向；匿名、不带条目凭证
+- 服务端执行；放行内网；取图路径忽略 TLS 证书错误；仅同源重定向；匿名、不带条目凭证
 - 已有 icon 时获取须确认覆盖；旧本地文件不自动删
 - 超时/体积取宽松内网档（约 15s，HTML ≤2MB，图 ≤5MB，与上传上限对齐）
 

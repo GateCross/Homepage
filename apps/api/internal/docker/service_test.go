@@ -199,6 +199,65 @@ func TestCanceledQueryDoesNotWriteCache(t *testing.T) {
 	}
 }
 
+func TestQueryLeaderCancelDoesNotKillFollower(t *testing.T) {
+	cache := NewCache()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	transport := &fakeTransport{handler: func(ctx context.Context, path string) (Response, error) {
+		if strings.HasPrefix(path, "/containers/web/json") {
+			close(started)
+			select {
+			case <-release:
+				return Response{StatusCode: 200, Body: inspectBody("running", true, 42)}, nil
+			case <-ctx.Done():
+				return Response{}, ctx.Err()
+			}
+		}
+		return Response{StatusCode: 404, Body: []byte(`{}`)}, nil
+	}}
+	allowList := testAllowList(t, "web")
+	service := NewService(ListTargets(allowList), Options{
+		Cache:     cache,
+		Transport: transport,
+		Samples:   NewCpuSampleStore(),
+	})
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderOK := make(chan bool, 1)
+	go func() {
+		_, ok := service.Query(leaderCtx, service.targets[0])
+		leaderOK <- ok
+	}()
+
+	<-started
+
+	type queryOut struct {
+		item Item
+		ok   bool
+	}
+	followerOut := make(chan queryOut, 1)
+	go func() {
+		item, ok := service.Query(context.Background(), service.targets[0])
+		followerOut <- queryOut{item: item, ok: ok}
+	}()
+
+	// 等 follower 进入 singleflight 等待后取消 leader
+	time.Sleep(30 * time.Millisecond)
+	cancelLeader()
+	if ok := <-leaderOK; ok {
+		t.Fatal("已取消的 leader 不应返回成功")
+	}
+
+	close(release)
+	got := <-followerOut
+	if !got.ok || got.item.Result.Status != domain.DockerStatusRunning {
+		t.Fatalf("follower 应拿到正常容器状态，实得 ok=%v status=%q", got.ok, got.item.Result.Status)
+	}
+	if hit := cache.Lookup("local", "web", BucketLite); hit.Kind != HitFresh {
+		t.Fatalf("共享查询完成后应写入 lite 缓存，实得 %+v", hit)
+	}
+}
+
 func TestInspectErrorKindsMapToUnavailable(t *testing.T) {
 	cases := []struct {
 		name   string

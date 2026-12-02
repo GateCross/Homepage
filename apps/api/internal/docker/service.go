@@ -239,7 +239,7 @@ func (s *Service) Query(ctx context.Context, target Target) (Item, bool) {
 // 写缓存必须在去重窗口内完成，否则后来者可能既错过缓存又错过进行中的查询。
 func (s *Service) queryLite(ctx context.Context, target Target) domain.DockerStatusResponse {
 	key := "lite\x00" + target.Server + "\x00" + target.Container
-	result, _ := doInflight(s.rt.inflight, ctx, key, func(ctx context.Context) domain.DockerStatusResponse {
+	result, ok := doInflight(s.rt.inflight, ctx, s.rt.timeout*2, key, func(ctx context.Context) domain.DockerStatusResponse {
 		// 成为 leader 时可能刚有同键查询写完缓存，先复查再决定是否打 Docker
 		if hit := s.cache.Lookup(target.Server, target.Container, BucketLite); hit.Kind == HitFresh {
 			return hit.Value
@@ -254,6 +254,9 @@ func (s *Service) queryLite(ctx context.Context, target Target) domain.DockerSta
 		}
 		return status
 	})
+	if !ok {
+		return queryFailed()
+	}
 	return result
 }
 
@@ -262,7 +265,7 @@ func (s *Service) queryFull(ctx context.Context, target Target) domain.DockerSta
 	key := "full\x00" + target.Server + "\x00" + target.Container
 	lite := s.cache.Lookup(target.Server, target.Container, BucketLite)
 
-	query, ok := doInflight(s.rt.inflight, ctx, key, func(ctx context.Context) fullQuery {
+	query, ok := doInflight(s.rt.inflight, ctx, s.rt.timeout*3, key, func(ctx context.Context) fullQuery {
 		// 成为 leader 时可能刚有同键查询写完缓存，先复查再决定是否打 Docker
 		if hit := s.cache.Lookup(target.Server, target.Container, BucketFull); hit.Kind == HitFresh {
 			return fullQuery{result: hit.Value, persist: false}
@@ -362,10 +365,16 @@ func queryFailed() domain.DockerStatusResponse {
 
 // doInflight 让同一分桶、服务与容器的并发查询只打一次 Docker：
 // 首个调用者成为领导执行 work，后来者等待同一结果；ctx 取消的等待者不等待，直接返回 false。
-// 走 DoChan 而不是 Do，等待者才能在领导结束前随自身 ctx 退出。
-func doInflight[T any](group *singleflight.Group, ctx context.Context, key string, work func(context.Context) T) (T, bool) {
+// 共享工作使用脱离首个请求取消信号的超时上下文，避免领导断连误杀其它正在等待的请求。
+func doInflight[T any](group *singleflight.Group, ctx context.Context, timeout time.Duration, key string, work func(context.Context) T) (T, bool) {
+	if ctx.Err() != nil {
+		var zero T
+		return zero, false
+	}
 	channel := group.DoChan(key, func() (any, error) {
-		return work(ctx), nil
+		workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+		defer cancel()
+		return work(workCtx), nil
 	})
 	select {
 	case result := <-channel:

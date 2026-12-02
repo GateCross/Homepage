@@ -25,7 +25,13 @@ const (
 )
 
 // 跨源跳转时必须剥掉的凭据类请求头。
-var sensitiveHeaderNames = []string{"authorization", "proxy-authorization", "cookie"}
+var sensitiveHeaderNames = []string{
+	"authorization",
+	"proxy-authorization",
+	"cookie",
+	"x-emby-token",
+	"x-api-key",
+}
 
 // Error 是适配器层可外露的中文失败原因；构造后不再拼接任何请求细节。
 type Error struct {

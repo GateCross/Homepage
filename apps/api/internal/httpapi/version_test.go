@@ -250,6 +250,69 @@ func TestVersionStopsOnCancel(t *testing.T) {
 	}
 }
 
+// 首个请求断连时，正在等待同一共享检查的其余请求仍应拿到正常结果。
+func TestVersionLeaderCancelDoesNotKillFollower(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	transport := &countingTransport{respond: func(request *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			payload, _ := json.Marshal(map[string]any{"tag_name": "v0.3.0", "html_url": "https://example.com/r"})
+			return jsonResponse(http.StatusOK, payload), nil
+		case <-request.Context().Done():
+			return nil, request.Context().Err()
+		}
+	}}
+	checker := newStubbedChecker(transport, time.Now)
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderRecorder := httptest.NewRecorder()
+	leaderDone := make(chan struct{})
+	go func() {
+		defer close(leaderDone)
+		checker.Serve(leaderRecorder, httptest.NewRequest(http.MethodGet, "/api/version", nil).WithContext(leaderCtx), "0.2.7")
+	}()
+
+	<-started
+
+	followerRecorder := httptest.NewRecorder()
+	followerDone := make(chan struct{})
+	go func() {
+		defer close(followerDone)
+		checker.Serve(followerRecorder, httptest.NewRequest(http.MethodGet, "/api/version", nil), "0.2.7")
+	}()
+
+	// 等 follower 挂上 inflight 队列后再取消 leader
+	time.Sleep(30 * time.Millisecond)
+	cancelLeader()
+	<-leaderDone
+
+	if leaderRecorder.Body.Len() != 0 {
+		t.Fatalf("已取消的 leader 不得写响应：%s", leaderRecorder.Body.String())
+	}
+
+	close(release)
+	<-followerDone
+
+	if followerRecorder.Code != http.StatusOK {
+		t.Fatalf("follower 状态码 = %d，期望 200", followerRecorder.Code)
+	}
+	var resp domainVersionBody
+	if err := json.Unmarshal(followerRecorder.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("解析 follower 响应失败：%v", err)
+	}
+	if resp.LatestVersion == nil || *resp.LatestVersion != "v0.3.0" || resp.CheckError != nil {
+		t.Fatalf("follower 应拿到远端最新版本，实得 %+v", resp)
+	}
+	if got := transport.count.Load(); got != 1 {
+		t.Fatalf("只应出网 1 次，实际 %d 次", got)
+	}
+}
+
 // 宽松 semver 比较：正式版高于预发布，数字标识符低于非数字标识符。
 func TestIsRemoteNewer(t *testing.T) {
 	cases := []struct {

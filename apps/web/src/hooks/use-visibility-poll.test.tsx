@@ -88,4 +88,40 @@ describe("useVisibilityPolling", () => {
     rerender({ paused: false });
     expect(counter.count()).toBe(2);
   });
+
+  it("初始 paused=true 挂载后恢复，应立即补拉并恢复按间隔轮询", () => {
+    const counter = createCounter();
+    const { rerender } = renderHook(
+      ({ paused }) =>
+        useVisibilityPolling({
+          enabled: true,
+          paused,
+          intervalMs: 1000,
+          tick: counter.tick,
+        }),
+      { initialProps: { paused: true } },
+    );
+
+    vi.advanceTimersByTime(5000);
+    expect(counter.count()).toBe(0);
+
+    // 折叠分组首次展开：补拉 1 次并启动定时器
+    rerender({ paused: false });
+    expect(counter.count()).toBe(1);
+
+    vi.advanceTimersByTime(1000);
+    expect(counter.count()).toBe(2);
+    vi.advanceTimersByTime(2000);
+    expect(counter.count()).toBe(4);
+
+    // 再次折叠停表，再展开恢复
+    rerender({ paused: true });
+    vi.advanceTimersByTime(5000);
+    expect(counter.count()).toBe(4);
+
+    rerender({ paused: false });
+    expect(counter.count()).toBe(5);
+    vi.advanceTimersByTime(1000);
+    expect(counter.count()).toBe(6);
+  });
 });

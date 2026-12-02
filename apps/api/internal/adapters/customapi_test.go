@@ -134,21 +134,33 @@ func TestCustomAPIDefaultsMethodAndHeaders(t *testing.T) {
 }
 
 func TestCustomAPISendsConfiguredHeaders(t *testing.T) {
-	fake := &fakeCustomAPI{}
-	url := startCustomAPI(t, fake)
-
-	out := runCustomAPI(t, RunInput{
-		URL: url,
-		Options: map[string]any{
-			"headers":  map[string]any{"Authorization": "Bearer token-value"},
-			"mappings": []any{map[string]any{"label": "在线", "path": "stats.online"}},
-		},
-	})
-	if !out.Ok {
-		t.Fatalf("应返回成功结果，实得失败：%q", out.Error)
+	cases := []struct {
+		name    string
+		headers any
+	}{
+		{name: "map[string]any", headers: map[string]any{"Authorization": "Bearer token-value"}},
+		{name: "map[string]string（配置加载器产出）", headers: map[string]string{" Authorization ": "Bearer token-value", "   ": "ignored"}},
 	}
-	if fake.authorization != "Bearer token-value" {
-		t.Fatalf("请求头未送达，实得 %q", fake.authorization)
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			fake := &fakeCustomAPI{}
+			url := startCustomAPI(t, fake)
+
+			out := runCustomAPI(t, RunInput{
+				URL: url,
+				Options: map[string]any{
+					"headers":  testCase.headers,
+					"mappings": []any{map[string]any{"label": "在线", "path": "stats.online"}},
+				},
+			})
+			if !out.Ok {
+				t.Fatalf("应返回成功结果，实得失败：%q", out.Error)
+			}
+			if fake.authorization != "Bearer token-value" {
+				t.Fatalf("请求头未送达，实得 %q", fake.authorization)
+			}
+		})
 	}
 }
 

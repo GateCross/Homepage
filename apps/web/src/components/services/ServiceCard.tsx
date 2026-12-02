@@ -31,7 +31,8 @@ export function ServiceCard({
   const hasBottomStatus = Boolean(service.docker ?? service.widget);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (!isNavigable) {
+    // 仅当焦点位于外层卡片链接本身时由卡片接管回车/空格，避免拦截内嵌按钮的键盘操作
+    if (!isNavigable || event.target !== event.currentTarget) {
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
@@ -153,7 +154,6 @@ export function ServiceCard({
         data-navigable="true"
         className={shellClass}
         style={riseStyle}
-        tabIndex={0}
         onKeyDown={handleKeyDown}
       >
         {body}

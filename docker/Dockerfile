@@ -47,9 +47,9 @@ RUN chmod +x /entrypoint.sh \
 
 ENV HOST=127.0.0.1 PORT=8080 CONFIG_DIR=/app/config
 
-# 健康检查走 nginx 全链路：静态托管 + 反代到 Go
+# 健康检查走 nginx 全链路：静态托管 + 反代到 Go（零出网 /api/health）
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["wget", "-q", "--spider", "http://127.0.0.1:80/api/version"]
+  CMD ["wget", "-q", "--spider", "http://127.0.0.1:80/api/health"]
 
 EXPOSE 80
 

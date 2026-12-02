@@ -40,7 +40,7 @@
 
 1. **Icon Resolve**  
    - 输入：Icon Source URL（来自条目 `href`）  
-   - 行为：按 Site Icon Fallback Chain 发现并下载候选（受超时/大小/同 host 跳转/匿名/忽略证书等约束）  
+   - 行为：按 Site Icon Fallback Chain 发现并下载候选（受超时/大小/同源跳转/匿名/忽略证书等约束）  
    - 输出：有序 Icon Candidate 列表；每项含会话内 `candidateId`、内嵌预览数据、档位/类型等元数据  
    - 副作用：创建/刷新 **Icon Fetch Session**（候选 id → 字节，短 TTL）；不写 YAML、不写 `config/images`
 

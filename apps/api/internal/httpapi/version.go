@@ -129,7 +129,12 @@ func (c *VersionChecker) validCache(now time.Time) *remoteCheck {
 }
 
 // 执行或加入一次远端检查；跟随者在 ctx 取消时放弃等待。
+// 共享拉取使用脱离调用方取消信号的上下文，避免首个请求断开时误杀其余并发等待者。
 func (c *VersionChecker) resolve(ctx context.Context, now time.Time) (remoteCheck, bool) {
+	if ctx.Err() != nil {
+		return remoteCheck{}, false
+	}
+
 	c.mu.Lock()
 	if c.cached != nil && c.cached.expiresAt.After(now) {
 		entry := *c.cached
@@ -150,23 +155,29 @@ func (c *VersionChecker) resolve(ctx context.Context, now time.Time) (remoteChec
 	c.inflight = call
 	c.mu.Unlock()
 
-	entry, ok := c.fetch(ctx, now)
+	// fetchLatest 内部已套 versionCheckTimeout；这里只剥离首个请求方的取消信号
+	fetchCtx := context.WithoutCancel(ctx)
+	go func() {
+		entry, ok := c.fetch(fetchCtx, now)
 
-	c.mu.Lock()
-	call.entry = entry
-	if ok {
-		c.cached = &entry
-	}
-	if c.inflight == call {
-		c.inflight = nil
-	}
-	c.mu.Unlock()
-	close(call.done)
+		c.mu.Lock()
+		call.entry = entry
+		if ok {
+			c.cached = &entry
+		}
+		if c.inflight == call {
+			c.inflight = nil
+		}
+		c.mu.Unlock()
+		close(call.done)
+	}()
 
-	if ctx.Err() != nil {
+	select {
+	case <-call.done:
+		return call.entry, true
+	case <-ctx.Done():
 		return remoteCheck{}, false
 	}
-	return entry, true
 }
 
 // 请求 GitHub 最新发布；失败按短缓存记一个 checkError 结果。

@@ -110,28 +110,42 @@ func parseCustomAPIOptions(options any) (customAPIOptions, error) {
 }
 
 // 请求头只接受对象且值必须是字符串，空名请求头跳过；缺省时返回空表。
+// 兼容配置加载器产出的 map[string]string 与常规 JSON 反序列化的 map[string]any。
 func parseCustomAPIHeaders(raw any) (map[string]string, error) {
 	if raw == nil {
 		return map[string]string{}, nil
 	}
-	doc, ok := raw.(map[string]any)
-	if !ok {
+
+	switch doc := raw.(type) {
+	case map[string]string:
+		headers := make(map[string]string, len(doc))
+		for name, value := range doc {
+			headerName := strings.TrimSpace(name)
+			if headerName == "" {
+				continue
+			}
+			headers[headerName] = value
+		}
+		return headers, nil
+
+	case map[string]any:
+		headers := make(map[string]string, len(doc))
+		for name, value := range doc {
+			headerName := strings.TrimSpace(name)
+			if headerName == "" {
+				continue
+			}
+			text, ok := value.(string)
+			if !ok {
+				return nil, NewError("Custom API 请求头 " + headerName + " 的值必须为字符串")
+			}
+			headers[headerName] = text
+		}
+		return headers, nil
+
+	default:
 		return nil, NewError("Custom API 的 headers 必须为对象")
 	}
-
-	headers := make(map[string]string, len(doc))
-	for name, value := range doc {
-		headerName := strings.TrimSpace(name)
-		if headerName == "" {
-			continue
-		}
-		text, ok := value.(string)
-		if !ok {
-			return nil, NewError("Custom API 请求头 " + headerName + " 的值必须为字符串")
-		}
-		headers[headerName] = text
-	}
-	return headers, nil
 }
 
 // 映射列表只接受数组；条目形态交给响应映射阶段逐条隔离，非法项跳过而非整卡失败。

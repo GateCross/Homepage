@@ -29,11 +29,12 @@ export function useVisibilityPolling(
   const { enabled, paused, intervalMs, tick } = options;
 
   const visibleRef = useRef(isPageVisible());
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || paused) return;
+
+    // 从暂停或禁用恢复时同步最新可见性，避免后台切前台期间状态滞后
+    visibleRef.current = isPageVisible();
 
     let timerId: number | null = null;
     const clearTimer = (): void => {
@@ -44,7 +45,7 @@ export function useVisibilityPolling(
     };
 
     const guardedTick = (): void => {
-      if (!visibleRef.current || pausedRef.current) return;
+      if (!visibleRef.current) return;
       tick();
     };
 
@@ -57,7 +58,7 @@ export function useVisibilityPolling(
     const onVisibility = (): void => {
       const visible = isPageVisible();
       visibleRef.current = visible;
-      if (visible && !pausedRef.current) {
+      if (visible) {
         guardedTick();
         startTimer();
       } else {
@@ -65,7 +66,7 @@ export function useVisibilityPolling(
       }
     };
 
-    if (visibleRef.current && !pausedRef.current) {
+    if (visibleRef.current) {
       startTimer();
     }
 
@@ -74,16 +75,14 @@ export function useVisibilityPolling(
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, intervalMs, tick]);
+  }, [enabled, paused, intervalMs, tick]);
 
-  // 从暂停恢复时立即补拉。首次挂载跳过，避免与主加载重复请求
-  const pausedSettledRef = useRef(false);
+  // 仅在 paused 从 true 恢复为 false 时立即补拉一次；跳过首次挂载和 enabled 切换，避免与主加载重复请求
+  const prevPausedRef = useRef(paused);
   useEffect(() => {
-    if (!pausedSettledRef.current) {
-      pausedSettledRef.current = true;
-      return;
-    }
-    if (!enabled || paused || !visibleRef.current) return;
+    const resumed = prevPausedRef.current && !paused;
+    prevPausedRef.current = paused;
+    if (!resumed || !enabled || !isPageVisible()) return;
     tick();
   }, [enabled, paused, tick]);
 }
