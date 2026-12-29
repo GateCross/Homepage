@@ -79,20 +79,20 @@ func readQbittorrentAuth(secrets map[string]string) (qbittorrentAuth, bool) {
 
 // 会话失效时重登一次再试；第二次仍被判失效即按登录失败处理。
 func fetchQbittorrentMetrics(ctx context.Context, baseURL string, auth qbittorrentAuth) ([]Metric, error) {
-	sid, err := loginQbittorrent(ctx, baseURL, auth)
+	cookie, err := loginQbittorrent(ctx, baseURL, auth)
 	if err != nil {
 		return nil, err
 	}
 
-	snapshot, expired, err := fetchQbittorrentSnapshot(ctx, baseURL, sid)
+	snapshot, expired, err := fetchQbittorrentSnapshot(ctx, baseURL, cookie)
 	if err != nil {
 		return nil, err
 	}
 	if expired {
-		if sid, err = loginQbittorrent(ctx, baseURL, auth); err != nil {
+		if cookie, err = loginQbittorrent(ctx, baseURL, auth); err != nil {
 			return nil, err
 		}
-		snapshot, expired, err = fetchQbittorrentSnapshot(ctx, baseURL, sid)
+		snapshot, expired, err = fetchQbittorrentSnapshot(ctx, baseURL, cookie)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +103,7 @@ func fetchQbittorrentMetrics(ctx context.Context, baseURL string, auth qbittorre
 	return buildQbittorrentMetrics(snapshot), nil
 }
 
-// 表单登录换 SID；非 2xx、正文为 Fails. 或缺 SID 都算登录失败。
+// 表单登录换会话 Cookie；非 2xx、正文为 Fails. 或缺会话 Cookie 都算登录失败。
 func loginQbittorrent(ctx context.Context, baseURL string, auth qbittorrentAuth) (string, error) {
 	target, err := JoinBaseURL(baseURL, "/api/v2/auth/login")
 	if err != nil {
@@ -132,11 +132,31 @@ func loginQbittorrent(ctx context.Context, baseURL string, auth qbittorrentAuth)
 		return "", NewError(qbittorrentLoginFail)
 	}
 
-	sid, ok := response.CookieValue("SID")
+	cookie, ok := extractQbittorrentSessionCookie(response)
 	if !ok {
 		return "", NewError(qbittorrentLoginNoSession)
 	}
-	return sid, nil
+	return cookie, nil
+}
+
+// qBittorrent 5.2+ 将会话 Cookie 从 SID 改为 QBT_SID_<port>，提取完整 name=value 供后续请求原样回传。
+func extractQbittorrentSessionCookie(response *Response) (string, bool) {
+	for _, line := range response.SetCookieLines() {
+		pair, _, _ := strings.Cut(line, ";")
+		name, value, found := strings.Cut(strings.TrimSpace(pair), "=")
+		if !found {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if strings.EqualFold(name, "SID") || (len(name) > len("QBT_SID_") && strings.EqualFold(name[:len("QBT_SID_")], "QBT_SID_")) {
+			return name + "=" + value, true
+		}
+	}
+	return "", false
 }
 
 // 正文只剩 Fails（可带句点）即判定登录被拒，其余正文一律看会话 Cookie。
@@ -147,10 +167,10 @@ func isQbittorrentLoginRejected(text string) bool {
 
 // 速率必出；任一数量请求失败只让该计数不可用，不拖垮整张卡片。
 // 401/403 表示会话已失效，返回 expired 供调用方重登。
-func fetchQbittorrentSnapshot(ctx context.Context, baseURL, sid string) (qbittorrentSnapshot, bool, error) {
+func fetchQbittorrentSnapshot(ctx context.Context, baseURL, cookie string) (qbittorrentSnapshot, bool, error) {
 	var snapshot qbittorrentSnapshot
 
-	transfer, err := qbittorrentSessionGet(ctx, baseURL, sid, "/api/v2/transfer/info", "", RequestOptions{
+	transfer, err := qbittorrentSessionGet(ctx, baseURL, cookie, "/api/v2/transfer/info", "", RequestOptions{
 		TimeoutMessage: qbittorrentTransferTimeout,
 		NetworkMessage: qbittorrentTransferNetwork,
 	})
@@ -172,11 +192,11 @@ func fetchQbittorrentSnapshot(ctx context.Context, baseURL, sid string) (qbittor
 		return snapshot, false, err
 	}
 
-	downloading, expired := countQbittorrentTorrents(ctx, baseURL, sid, "downloading")
+	downloading, expired := countQbittorrentTorrents(ctx, baseURL, cookie, "downloading")
 	if expired {
 		return snapshot, true, nil
 	}
-	seeding, expired := countQbittorrentTorrents(ctx, baseURL, sid, "seeding")
+	seeding, expired := countQbittorrentTorrents(ctx, baseURL, cookie, "seeding")
 	if expired {
 		return snapshot, true, nil
 	}
@@ -186,7 +206,7 @@ func fetchQbittorrentSnapshot(ctx context.Context, baseURL, sid string) (qbittor
 }
 
 // 带会话 Cookie 取一次 GET；query 为空时不拼查询串。
-func qbittorrentSessionGet(ctx context.Context, baseURL, sid, path, query string, opts RequestOptions) (*Response, error) {
+func qbittorrentSessionGet(ctx context.Context, baseURL, cookie, path, query string, opts RequestOptions) (*Response, error) {
 	target, err := JoinBaseURL(baseURL, path)
 	if err != nil {
 		return nil, err
@@ -195,13 +215,13 @@ func qbittorrentSessionGet(ctx context.Context, baseURL, sid, path, query string
 		target += "?" + query
 	}
 	opts.Method = http.MethodGet
-	opts.Headers = map[string]string{"Cookie": "SID=" + sid}
+	opts.Headers = map[string]string{"Cookie": cookie}
 	return Do(ctx, target, opts)
 }
 
 // 按状态过滤取种子条数；401/403 单独标出以便重登，其余失败一律降级为不可用。
-func countQbittorrentTorrents(ctx context.Context, baseURL, sid, filter string) (*int, bool) {
-	response, err := qbittorrentSessionGet(ctx, baseURL, sid, "/api/v2/torrents/info", "filter="+url.QueryEscape(filter), RequestOptions{
+func countQbittorrentTorrents(ctx context.Context, baseURL, cookie, filter string) (*int, bool) {
+	response, err := qbittorrentSessionGet(ctx, baseURL, cookie, "/api/v2/torrents/info", "filter="+url.QueryEscape(filter), RequestOptions{
 		// 大库的种子列表可能数 MB，仍保留封顶
 		MaxBytes:       LargeMaxResponseBytes,
 		TimeoutMessage: qbittorrentTorrentsTimeout,

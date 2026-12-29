@@ -109,7 +109,7 @@ func TestQbittorrentLoginSendsFormAndReadsSID(t *testing.T) {
 			formUser = r.PostForm.Get("username")
 			formPassword = r.PostForm.Get("password")
 			// 多行 Set-Cookie 时 SID 只在一行里
-			w.Header().Add("Set-Cookie", "QBT_SID_8080=other; Path=/; HttpOnly")
+			w.Header().Add("Set-Cookie", "OTHER=ignored; Path=/; HttpOnly")
 			w.Header().Add("Set-Cookie", "SID="+qbittorrentTestSID+"; Path=/; HttpOnly")
 			_, _ = w.Write([]byte("Ok."))
 		},
@@ -159,6 +159,38 @@ func TestQbittorrentSendsSIDAsCookie(t *testing.T) {
 	for _, cookie := range cookies {
 		if cookie != "SID="+qbittorrentTestSID {
 			t.Fatalf("会话 Cookie 不符：%q", cookie)
+		}
+	}
+}
+
+func TestQbittorrentSupportsV52PortScopedSessionCookie(t *testing.T) {
+	var cookies []string
+	fake := &fakeQbittorrent{
+		loginHandler: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Add("Set-Cookie", "QBT_SID_8080="+qbittorrentTestSID+"; HttpOnly; Path=/; SameSite=Strict")
+			w.WriteHeader(http.StatusNoContent)
+		},
+		transferHandler: func(w http.ResponseWriter, r *http.Request) {
+			cookies = append(cookies, r.Header.Get("Cookie"))
+			_, _ = w.Write([]byte(`{"dl_info_speed":0,"up_info_speed":0}`))
+		},
+		torrentHandler: func(w http.ResponseWriter, r *http.Request) {
+			cookies = append(cookies, r.Header.Get("Cookie"))
+			_, _ = w.Write([]byte(`[]`))
+		},
+	}
+	url := startQbittorrent(t, fake)
+
+	out := runQbittorrent(t, qbittorrentInput(url))
+	if !out.Ok {
+		t.Fatalf("qBittorrent 5.2+ QBT_SID_* 应登录成功，实得失败：%q", out.Error)
+	}
+	if len(cookies) != 3 {
+		t.Fatalf("传输信息与两类种子列表都必须携带会话 Cookie，实得 %d 次", len(cookies))
+	}
+	for _, cookie := range cookies {
+		if cookie != "QBT_SID_8080="+qbittorrentTestSID {
+			t.Fatalf("会话 Cookie 应原样回传 QBT_SID_8080，实得 %q", cookie)
 		}
 	}
 }
@@ -323,9 +355,10 @@ func TestQbittorrentLoginFailures(t *testing.T) {
 			want: qbittorrentLoginFail,
 		},
 		{
-			name: "未下发 SID",
+			name: "未下发会话 Cookie",
 			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Add("Set-Cookie", "QBT_SID_8080=other; Path=/")
+				w.Header().Add("Set-Cookie", "OTHER=value; Path=/")
+				w.Header().Add("Set-Cookie", "QBT_SID_8080=; Path=/")
 				_, _ = w.Write([]byte("Ok."))
 			},
 			want: qbittorrentLoginNoSession,
